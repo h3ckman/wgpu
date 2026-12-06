@@ -8,7 +8,7 @@ use wgpu::{
     AccelerationStructureUpdateMode, Backends, BlasGeometrySizeDescriptors,
     BlasTriangleGeometrySizeDescriptor, Buffer, BufferDescriptor, BufferUsages,
     CreateBlasDescriptor, CreateTlasDescriptor, Device, Error, ErrorFilter, Extent3d, Features,
-    InstanceDescriptor, MemoryBudgetThresholds, PollType, QuerySetDescriptor, QueryType,
+    InstanceDescriptor, Limits, MemoryBudgetThresholds, PollType, QuerySetDescriptor, QueryType,
     TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, VertexFormat,
 };
 use wgpu_test::GpuTestInitializer;
@@ -188,6 +188,7 @@ static BLAS_OOM_TEST: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
         TestParameters::default()
             .features(Features::EXPERIMENTAL_RAY_QUERY)
+            .limits(Limits::default().using_minimum_supported_acceleration_structure_values())
             .skip(FailureCase::backend(!OOM_DETECTION_IMPL))
             // see comment at the top of the file
             .skip(FailureCase::backend_adapter(Backends::VULKAN, "llvmpipe")),
@@ -230,6 +231,7 @@ static TLAS_OOM_TEST: GpuTestConfiguration = GpuTestConfiguration::new()
     .parameters(
         TestParameters::default()
             .features(Features::EXPERIMENTAL_RAY_QUERY)
+            .limits(Limits::default().using_minimum_supported_acceleration_structure_values())
             .skip(FailureCase::backend(!OOM_DETECTION_IMPL))
             // see comment at the top of the file
             .skip(FailureCase::backend_adapter(Backends::VULKAN, "llvmpipe")),
