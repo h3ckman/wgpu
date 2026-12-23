@@ -353,7 +353,8 @@ impl InstanceFlags {
 
 /// Memory budget thresholds used by backends to try to avoid high memory pressure situations.
 ///
-/// Currently only the D3D12 and (optionally) Vulkan backends support these options.
+/// Currently only the D3D12, Metal (on macOS 10.13+, iOS 16+, tvOS 16+ and visionOS)
+/// and (optionally) Vulkan backends support these options.
 #[derive(ConstDefault!, Clone, Debug, Copy, Eq, PartialEq)]
 pub struct MemoryBudgetThresholds {
     /// Threshold at which texture, buffer, query set and acceleration structure creation will start to return OOM errors.
