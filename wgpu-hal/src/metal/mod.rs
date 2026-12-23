@@ -965,6 +965,11 @@ pub struct Texture {
 }
 
 impl Texture {
+    /// Bytes allocated for this texture, including its second plane.
+    fn allocated_size(&self) -> usize {
+        self.raw.allocatedSize() + self.plane1.as_ref().map_or(0, |raw| raw.allocatedSize())
+    }
+
     /// Panics if called on a multi-plane texture
     pub fn raw_handle(&self) -> &ProtocolObject<dyn MTLTexture> {
         if self.plane1.is_some() {

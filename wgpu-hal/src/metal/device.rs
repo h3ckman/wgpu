@@ -581,15 +581,24 @@ impl crate::Device for super::Device {
                 raw.setLabel(Some(&NSString::from_str(label)));
             }
             self.counters.buffers.add(1);
+            self.counters
+                .buffer_memory
+                .add(raw.allocatedSize() as isize);
             Ok((super::Buffer { raw }, desc.size))
         })
     }
-    unsafe fn destroy_buffer(&self, _buffer: super::Buffer) {
+    unsafe fn destroy_buffer(&self, buffer: super::Buffer) {
         self.counters.buffers.sub(1);
+        self.counters
+            .buffer_memory
+            .sub(buffer.raw.allocatedSize() as isize);
     }
 
-    unsafe fn add_raw_buffer(&self, _buffer: &super::Buffer) {
+    unsafe fn add_raw_buffer(&self, buffer: &super::Buffer) {
         self.counters.buffers.add(1);
+        self.counters
+            .buffer_memory
+            .add(buffer.raw.allocatedSize() as isize);
     }
 
     unsafe fn map_buffer(
@@ -730,10 +739,8 @@ impl crate::Device for super::Device {
             (raw, None)
         };
 
-        self.counters.textures.add(1);
         let raw_type = raw.textureType();
-
-        Ok(super::Texture {
+        let texture = super::Texture {
             raw,
             plane1,
             format: desc.format,
@@ -742,15 +749,26 @@ impl crate::Device for super::Device {
             array_layers: desc.array_layer_count(),
             copy_size: desc.copy_extent(),
             _drop_guard: None,
-        })
-    }
-
-    unsafe fn destroy_texture(&self, _texture: super::Texture) {
-        self.counters.textures.sub(1);
-    }
-
-    unsafe fn add_raw_texture(&self, _texture: &super::Texture) {
+        };
         self.counters.textures.add(1);
+        self.counters
+            .texture_memory
+            .add(texture.allocated_size() as isize);
+        Ok(texture)
+    }
+
+    unsafe fn destroy_texture(&self, texture: super::Texture) {
+        self.counters.textures.sub(1);
+        self.counters
+            .texture_memory
+            .sub(texture.allocated_size() as isize);
+    }
+
+    unsafe fn add_raw_texture(&self, texture: &super::Texture) {
+        self.counters.textures.add(1);
+        self.counters
+            .texture_memory
+            .add(texture.allocated_size() as isize);
     }
 
     unsafe fn create_texture_view(
@@ -2379,21 +2397,26 @@ impl crate::Device for super::Device {
         self.error_if_would_oom_on_resource_allocation(|| descriptor.size)?;
 
         autoreleasepool(|_| {
-            Ok(super::AccelerationStructure {
-                raw: self
-                    .shared
-                    .device
-                    .newAccelerationStructureWithSize(descriptor.size as usize)
-                    .ok_or(crate::DeviceError::OutOfMemory)?,
-            })
+            let raw = self
+                .shared
+                .device
+                .newAccelerationStructureWithSize(descriptor.size as usize)
+                .ok_or(crate::DeviceError::OutOfMemory)?;
+            self.counters
+                .acceleration_structure_memory
+                .add(raw.allocatedSize() as isize);
+            Ok(super::AccelerationStructure { raw })
         })
     }
 
     unsafe fn destroy_acceleration_structure(
         &self,
-        _acceleration_structure: super::AccelerationStructure,
+        acceleration_structure: super::AccelerationStructure,
     ) {
         // self.counters.acceleration_structures.sub(1);
+        self.counters
+            .acceleration_structure_memory
+            .sub(acceleration_structure.raw.allocatedSize() as isize);
     }
 
     fn tlas_instance_to_bytes(&self, instance: TlasInstance, to_extend: &mut Vec<u8>) {
