@@ -480,9 +480,13 @@ impl super::Device {
     ) -> super::Device {
         let capabilities_query = super::CapabilitiesQuery::new(&raw);
         // A device wrapped from a raw handle has no instance behind it, so no
-        // instance flags apply.
-        let shared =
-            super::AdapterShared::new(raw, &capabilities_query, wgt::InstanceFlags::empty());
+        // instance flags or memory budget thresholds apply.
+        let shared = super::AdapterShared::new(
+            raw,
+            &capabilities_query,
+            wgt::InstanceFlags::empty(),
+            wgt::MemoryBudgetThresholds::default(),
+        );
         let counters = Arc::<wgt::HalCounters>::default();
         let icb = super::icb::IcbContext::new(&shared, Arc::clone(&counters)).map(Arc::new);
         super::Device {
@@ -500,6 +504,42 @@ impl super::Device {
 
     pub fn raw_device(&self) -> &Retained<ProtocolObject<dyn MTLDevice>> {
         &self.shared.device
+    }
+
+    /// Returns the bytes currently allocated on the `MTLDevice` and its
+    /// recommended working set size, or `None` if the OS does not report them.
+    fn memory_usage_and_budget(&self) -> Option<(u64, u64)> {
+        if !available!(macos = 10.13, ios = 16.0, tvos = 16.0, visionos = 1.0) {
+            return None;
+        }
+        let device = &self.shared.device;
+        Some((
+            device.currentAllocatedSize() as u64,
+            device.recommendedMaxWorkingSetSize(),
+        ))
+    }
+
+    /// Returns `Err(DeviceError::OutOfMemory)` if allocating `size` more bytes
+    /// would pass [`wgt::MemoryBudgetThresholds::for_resource_creation`].
+    fn error_if_would_oom_on_resource_allocation(
+        &self,
+        size: impl FnOnce() -> u64,
+    ) -> DeviceResult<()> {
+        let Some(threshold) = self.shared.memory_budget_thresholds.for_resource_creation else {
+            return Ok(());
+        };
+        let Some((usage, budget)) = self.memory_usage_and_budget() else {
+            return Ok(());
+        };
+
+        if usage
+            .checked_add(size())
+            .is_none_or(|usage| usage >= budget / 100 * threshold as u64)
+        {
+            return Err(crate::DeviceError::OutOfMemory);
+        }
+
+        Ok(())
     }
 }
 
@@ -523,6 +563,13 @@ impl crate::Device for super::Device {
         options.set(MTLResourceOptions::CPUCacheModeWriteCombined, map_write);
 
         //TODO: HazardTrackingModeUntracked
+
+        self.error_if_would_oom_on_resource_allocation(|| {
+            self.shared
+                .device
+                .heapBufferSizeAndAlignWithLength_options(desc.size as usize, options)
+                .size as u64
+        })?;
 
         autoreleasepool(|_| {
             let raw = self
@@ -627,6 +674,15 @@ impl crate::Device for super::Device {
                 descriptor.setPixelFormat(mtl_format);
                 descriptor.setUsage(conv::map_texture_usage(desc.format, desc.usage));
                 descriptor.setStorageMode(mtl_storage_mode);
+
+                if mtl_storage_mode != MTLStorageMode::Memoryless {
+                    self.error_if_would_oom_on_resource_allocation(|| {
+                        self.shared
+                            .device
+                            .heapTextureSizeAndAlignWithDescriptor(&descriptor)
+                            .size as u64
+                    })?;
+                }
 
                 let raw = self
                     .shared
@@ -2145,6 +2201,8 @@ impl crate::Device for super::Device {
         &self,
         desc: &wgt::QuerySetDescriptor<crate::Label>,
     ) -> DeviceResult<super::QuerySet> {
+        self.error_if_would_oom_on_resource_allocation(|| desc.count as u64 * crate::QUERY_SIZE)?;
+
         autoreleasepool(|_| {
             match desc.ty {
                 wgt::QueryType::Occlusion => {
@@ -2318,6 +2376,8 @@ impl crate::Device for super::Device {
         descriptor: &crate::AccelerationStructureDescriptor,
     ) -> Result<super::AccelerationStructure, crate::DeviceError> {
         // self.counters.acceleration_structures.add(1);
+        self.error_if_would_oom_on_resource_allocation(|| descriptor.size)?;
+
         autoreleasepool(|_| {
             Ok(super::AccelerationStructure {
                 raw: self
@@ -2379,7 +2439,16 @@ impl crate::Device for super::Device {
     }
 
     fn check_if_oom(&self) -> Result<(), crate::DeviceError> {
-        // TODO: see https://github.com/gfx-rs/wgpu/issues/7460
+        let Some(threshold) = self.shared.memory_budget_thresholds.for_device_loss else {
+            return Ok(());
+        };
+        let Some((usage, budget)) = self.memory_usage_and_budget() else {
+            return Ok(());
+        };
+
+        if usage >= budget / 100 * threshold as u64 {
+            return Err(crate::DeviceError::OutOfMemory);
+        }
 
         Ok(())
     }

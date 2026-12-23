@@ -148,6 +148,7 @@ crate::adapter_options! {
 #[derive(Debug)]
 pub struct Instance {
     flags: wgt::InstanceFlags,
+    memory_budget_thresholds: wgt::MemoryBudgetThresholds,
     options: wgt::MetalBackendOptions,
 }
 
@@ -166,6 +167,7 @@ impl crate::Instance for Instance {
         // process. Instead, we enable the validation inside the test harness itself in tests/src/native.rs.
         Ok(Instance {
             flags: desc.flags,
+            memory_budget_thresholds: desc.memory_budget_thresholds,
             options: desc.backend_options.metal.clone(),
         })
     }
@@ -209,7 +211,14 @@ impl crate::Instance for Instance {
         let instance_flags = self.flags;
         let mut adapters: Vec<crate::ExposedAdapter<Api>> = devices
             .into_iter()
-            .filter_map(|d| AdapterShared::expose(d, instance_flags, &self.options))
+            .filter_map(|d| {
+                AdapterShared::expose(
+                    d,
+                    instance_flags,
+                    self.memory_budget_thresholds,
+                    &self.options,
+                )
+            })
             .collect();
         adapters.sort_by_key(|ad| {
             (
@@ -430,6 +439,7 @@ struct AdapterShared {
     settings: Settings,
     presentation_timer: time::PresentationTimer,
     instance_flags: wgt::InstanceFlags,
+    memory_budget_thresholds: wgt::MemoryBudgetThresholds,
     use_debug_printf: atomic::AtomicBool,
 }
 
@@ -441,6 +451,7 @@ impl AdapterShared {
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         capabilities_query: &CapabilitiesQuery,
         instance_flags: wgt::InstanceFlags,
+        memory_budget_thresholds: wgt::MemoryBudgetThresholds,
     ) -> Self {
         let mut private_caps = capabilities_query.private_capabilities();
         // Firefox and Deno set `STRICT_WEBGPU_COMPLIANCE`; for them the ICB
@@ -461,6 +472,7 @@ impl AdapterShared {
             settings: Settings::default(),
             presentation_timer: time::PresentationTimer::new(),
             instance_flags,
+            memory_budget_thresholds,
             use_debug_printf: atomic::AtomicBool::new(false),
         }
     }
@@ -479,6 +491,7 @@ impl AdapterShared {
     fn expose(
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         instance_flags: wgt::InstanceFlags,
+        memory_budget_thresholds: wgt::MemoryBudgetThresholds,
         options: &wgt::MetalBackendOptions,
     ) -> Option<crate::ExposedAdapter<Api>> {
         let oclp_root_patched = cfg!(target_os = "macos")
@@ -487,7 +500,12 @@ impl AdapterShared {
         autoreleasepool(|_| {
             let name = device.name().to_string();
             let capabilities_query = CapabilitiesQuery::query(&device, options, oclp_root_patched)?;
-            let shared = AdapterShared::new(device, &capabilities_query, instance_flags);
+            let shared = AdapterShared::new(
+                device,
+                &capabilities_query,
+                instance_flags,
+                memory_budget_thresholds,
+            );
             let capabilities = capabilities_query.capabilities(instance_flags);
             let features = capabilities_query.features(&capabilities);
             Some(crate::ExposedAdapter {
